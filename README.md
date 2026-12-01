@@ -41,7 +41,7 @@ git clone https://github.com/liyouxin2025-del/code-audit.git ~/.claude/skills/co
 git clone https://github.com/liyouxin2025-del/code-audit.git .claude/skills/code-audit
 ```
 
-**claude.ai**: zip everything in this repository except `evals/`, rename the extension to `.skill`, and upload it under Skills in Settings.
+**claude.ai**: zip everything in this repository except `evals/` and `tests/`, rename the extension to `.skill`, and upload it under Skills in Settings.
 
 After installing, start a new session and ask Claude to review a project, or type `/code-audit`.
 
@@ -56,7 +56,8 @@ After installing, start a new session and ask Claude to review a project, or typ
 | `references/project-types.md` | What to focus on for each kind of project |
 | `assets/report-template.md` | Report template |
 | `scripts/code_scan.py` | Project scan script (Python standard library only, read-only) |
-| `evals/` | Three test projects with planted defects, plus grading criteria. Not needed to use the skill. |
+| `evals/` | Test projects with grading criteria: three with planted defects, and one corrected project that checks the review does not invent problems. Not needed to use the skill. |
+| `tests/` | Regression tests for the scan script (`python -m unittest discover -s tests`). Not needed to use the skill. |
 
 ## Design notes
 
@@ -73,4 +74,4 @@ The design follows a round of research into human code-review guidance, public A
 - Reviews of large codebases are sampled by risk, not exhaustive.
 - Security is reviewed at the depth of a code review. It is not a substitute for a dedicated security assessment.
 - Code that cannot be run in the reviewer's environment gets a static review, labelled as such.
-- Testing covered three small projects (two in Python, one in Node.js), one run each. Large projects and other languages have not been verified.
+- Testing covered four small projects (three in Python, one in Node.js), one run per configuration, mostly on Claude Opus 5.5. With the skill the reviews passed 33/35 and 20/20 of the grading criteria; without it, 29/35 and 5/9. On a project with no defects, the review without the skill reported the business rules the README states as defects; the review with it put them under "needs confirmation". Large projects and other languages have not been verified.

@@ -39,7 +39,7 @@ git clone https://github.com/liyouxin2025-del/code-audit.git ~/.claude/skills/co
 git clone https://github.com/liyouxin2025-del/code-audit.git .claude/skills/code-audit
 ```
 
-**claude.ai**：把本仓库除 `evals/` 外的内容打成 zip，扩展名改为 `.skill`，在设置的 Skills 里上传。
+**claude.ai**：把本仓库除 `evals/` 和 `tests/` 外的内容打成 zip，扩展名改为 `.skill`，在设置的 Skills 里上传。
 
 安装后开一个新会话，说"帮我审核一下这个项目的代码"，或输入 `/code-audit`。
 
@@ -54,7 +54,8 @@ git clone https://github.com/liyouxin2025-del/code-audit.git .claude/skills/code
 | `references/project-types.md` | 各类项目的侧重点 |
 | `assets/report-template.md` | 报告模板 |
 | `scripts/code_scan.py` | 项目扫描脚本（仅用 Python 标准库，只读） |
-| `evals/` | 三个埋了已知缺陷的测试项目和核对项，使用 skill 时不需要 |
+| `evals/` | 测试项目和核对项：三个埋了已知缺陷，一个是改对了的版本，用来检查审核会不会凭空挑错。使用 skill 时不需要 |
+| `tests/` | 扫描脚本的回归测试（`python -m unittest discover -s tests`），使用 skill 时不需要 |
 
 ## 设计依据
 
@@ -71,4 +72,4 @@ git clone https://github.com/liyouxin2025-del/code-audit.git .claude/skills/code
 - 大型代码库按风险抽查，不是逐行全覆盖。
 - 安全性只审到代码评审的深度，不能代替专门的安全评估。
 - 在审核环境里跑不起来的代码只做静态审核，并在报告里注明。
-- 测试只覆盖了三个小项目（两个 Python、一个 Node.js），每个用例各跑一次；大型项目和其他语言未经验证。
+- 测试只覆盖了四个小项目（三个 Python、一个 Node.js），每组各跑一次，大多用 Claude Opus 5.5。带 skill 的审核通过了 33/35 和 20/20 条核对项，不带的是 29/35 和 5/9。在一个没有缺陷的项目上，不带 skill 的审核把 README 写明的业务规则当成了缺陷，带 skill 的把它们放进了"待确认"。大型项目和其他语言未经验证。

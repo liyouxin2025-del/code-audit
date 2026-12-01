@@ -105,6 +105,17 @@ Can the next change be made safely?
 
 This is the dimension where reviewers and owners disagree most, so each issue needs its concrete cost: "changing the tax rate means editing four places, listed here, and two already differ". "This could be cleaner" is not an issue. Judge against the project's own conventions before your own preferences.
 
+**Paired examples.** Each pair looks alike on the surface; only the first of each is an issue.
+
+| Report it | Leave it |
+|---|---|
+| The same business rule written in several places: the 13% import tax appears in the price calculation and again in the summary, and a rate change has to touch both, with only one of them tested | Two rules that happen to look alike: Japanese and Hong Kong prices are both converted with `price * rate`, but the rates, units and tax treatment differ and will change for different reasons. Merging them would couple unrelated rules |
+| Two paths that produce the same result in different ways and already disagree: the list endpoint and the export compute "total" differently | Two paths that look similar but serve different callers and are each tested |
+| A layer that only passes calls through, added before any second use exists, which a reader must open to find where the work happens | A small helper with one caller that gives a hard expression a name and is easier to test on its own |
+| A function that mixes parsing, calculation and output, so a change to the output format has to be made in the middle of the calculation | A long function that does one thing in sequence and reads straight down |
+
+**Every simplification states what must not change.** "Merge the two tax calculations into `landed_price()`; the landed prices in the sample output must stay exactly the same, and the Ricoh row must still appear." Without that sentence the owner cannot check the refactor, and a suggested simplification that changes behaviour is a new bug.
+
 ---
 
 ## Tests

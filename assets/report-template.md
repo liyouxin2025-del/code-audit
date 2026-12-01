@@ -23,9 +23,13 @@ For a prototype, one further sentence may name what it would need before anyone 
 
 ## Fix these first
 
-Three to five items in order. One sentence each: what to change and why it sits at this position, with the issue number.
+Three to five items in order. One sentence each: what to change, why it sits at this position, and the check that shows it is fixed (an input and the output it should then give), with the issue number.
 
 1. 
+
+## How far this review got
+
+Two or three lines: the known-answer checks you made (input, expected, actual) and what they covered; what was only read; what was not covered. This tells the reader how much weight the verdict can bear.
 
 ## Gate checks
 
@@ -74,6 +78,7 @@ Ordered by severity. Expand critical and major issues one by one; merge minor is
 - **What goes wrong**: with which input or state, what happens, and what should happen
 - **Evidence**: `file:line`; the command or script and the key lines of its output; for conclusions with numbers, how they were calculated. If the source is code reading, the path traced and why it was not run
 - **Suggested fix**: what to change, specifically
+- **Fixed when**: the check that should pass afterwards: an input or command and the output it should give. Name the reproduction script if there is one. For a structural issue, name the behaviour that must stay the same after the change.
 
 ### P2 Issue title
 (same as above)
@@ -114,6 +119,7 @@ Use these when the report is in Chinese, so that reports stay consistent with ea
 | Critical / Major / Minor | 严重 / 重要 / 轻微 |
 | Sufficient / Partial | 充分 / 部分 |
 | Holds / Partly / Does not hold | 属实 / 部分属实 / 不属实 |
+| How far this review got; Fixed when | 审核覆盖范围；修好的标志 |
 | Section titles: Verdict, Fix these first, Gate checks, Quality scores, Claims check, Strengths, Issues, Minor issues, Needs confirmation, Checked and found fine | 总评、最该先改的事、门槛检查、质量评分、声明核对、可取之处、问题清单、轻微问题、待确认、查过没问题的地方 |
 | Gates: Runs, Tests, Static checks, Dependencies, Secrets | 能否运行、测试、静态检查、依赖、密钥 |
 | Dimensions: Correctness, Security, Robustness | 正确性、安全性、健壮性 |

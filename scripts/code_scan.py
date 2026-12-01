@@ -575,11 +575,27 @@ def norm(name):
     return re.sub(r"[-_.]+", "-", name).lower()
 
 
+def manifest_dir(rel):
+    return os.path.dirname(rel).replace(os.sep, "/")
+
+
+def governs(directory, rel):
+    """True when a manifest in `directory` applies to the file `rel` (same folder or below)."""
+    return directory == "" or rel == directory or rel.startswith(directory + "/")
+
+
 def python_declared(root, rels):
-    declared, sources = {}, []
+    """Return ({normalised name: set of manifest paths}, [manifest paths])."""
+    found, sources = defaultdict(set), []
+
+    class Recorder(dict):
+        def __setitem__(self, key, value):
+            found[key].add(value)
+
+    declared = Recorder()
     for rel in rels:
         base = os.path.basename(rel).lower()
-        if "/" in rel and rel.count("/") > 2:
+        if rel.count("/") > 3:
             continue
         text = None
         if re.match(r"requirements.*\.(txt|in)$", base):
@@ -628,7 +644,7 @@ def python_declared(root, rels):
                 sources.append(rel)
                 for item in re.findall(r"""["']([^"']+)["']""", block.group(1)):
                     declared[norm(re.split(r"[<>=!~\[; @]", item)[0].strip())] = rel
-    return declared, sources
+    return dict(found), sources
 
 
 def stdlib_names():
@@ -666,24 +682,37 @@ def check_python_deps(root, rels, imports_by_file):
         alias = PY_IMPORT_ALIAS.get(dist, dist.replace("-", "_"))
         declared_imports[alias.lower()] = dist
         declared_imports[dist.replace("-", "_")] = dist
-    undeclared = sorted(n for n in third if n.lower() not in declared_imports) if sources else []
-    used = {declared_imports[n.lower()] for n in third if n.lower() in declared_imports}
+    # Each import is checked against the manifests that govern its own file (its folder or a parent
+    # folder), so in a repository with several packages a dependency declared by one package does
+    # not hide its use by another.
+    undeclared = defaultdict(set)
+    used = set()  # (dist, manifest path)
+    for name, files in third.items():
+        dist = declared_imports.get(name.lower())
+        for rel in files:
+            owners = [m for m in declared.get(dist, ()) if governs(manifest_dir(m), rel)] if dist else []
+            if owners:
+                used.update((dist, m) for m in owners)
+            elif any(governs(manifest_dir(m), rel) for m in sources):
+                undeclared[name].add(rel)
     tooling = {"pytest", "ruff", "black", "mypy", "flake8", "pylint", "isort", "coverage", "tox", "pip",
                "setuptools", "wheel", "build", "twine", "pre-commit", "bandit", "uvicorn", "gunicorn",
                "pytest-cov", "pytest-asyncio", "pytest-mock", "ipython", "jupyter", "notebook", "pyright",
                "types-requests", "hatchling", "poetry-core", "waitress", "hypercorn", "watchdog"}
-    unused = sorted(d for d in declared if d not in used and d not in tooling and not d.startswith("types-"))
+    unused = sorted(f"{d} ({m})" if len(sources) > 1 else d
+                    for d, manifests in declared.items() for m in manifests
+                    if (d, m) not in used and d not in tooling and not d.startswith("types-"))
     return {
         "manifests": sources,
         "third_party_imports": {name: sorted(set(files))[:3] for name, files in sorted(third.items())},
-        "imported_not_declared": [{"name": n, "files": sorted(set(third[n]))[:3]} for n in undeclared],
+        "imported_not_declared": [{"name": n, "files": sorted(f)[:3]} for n, f in sorted(undeclared.items())],
         "declared_not_imported": unused,
         "no_manifest": bool(third) and not sources,
     }
 
 
 def check_js_deps(root, rels, imports_by_file):
-    declared, dev, manifests = {}, {}, []
+    runtime, everything, manifests = {}, {}, []  # manifest path -> set of names
     for rel in rels:
         if os.path.basename(rel) != "package.json":
             continue
@@ -694,11 +723,11 @@ def check_js_deps(root, rels, imports_by_file):
         if not isinstance(data, dict):
             continue
         manifests.append(rel)
+        names = set()
         for key in ("dependencies", "peerDependencies", "optionalDependencies"):
-            for name in (data.get(key) or {}):
-                declared[name] = rel
-        for name in (data.get("devDependencies") or {}):
-            dev[name] = rel
+            names.update(data.get(key) or {})
+        runtime[rel] = names
+        everything[rel] = names | set(data.get("devDependencies") or {})
     used = defaultdict(list)
     for rel, specs in imports_by_file.items():
         for spec in specs:
@@ -709,14 +738,28 @@ def check_js_deps(root, rels, imports_by_file):
             if name in NODE_BUILTINS or not re.match(r"^(@[\w.\-]+/)?[\w.\-]+$", name):
                 continue
             used[name].append(rel)
-    undeclared = sorted(n for n in used if n not in declared and n not in dev) if manifests else []
-    unused = sorted(n for n in declared if n not in used and not n.startswith("@types/"))
+    # Check each import against the package.json files that govern its own file (its folder or a
+    # parent folder: Node resolves upwards), so one package's declaration does not hide another's gap.
+    undeclared, used_in = defaultdict(set), set()
+    for name, files in used.items():
+        for rel in files:
+            owners = [m for m in manifests if governs(manifest_dir(m), rel)]
+            declaring = [m for m in owners if name in everything[m]]
+            if declaring:
+                used_in.update((name, m) for m in declaring)
+            elif owners:
+                undeclared[name].add(rel)
+    unused = sorted(f"{n} ({m})" if len(manifests) > 1 else n
+                    for m in manifests for n in runtime[m]
+                    if (n, m) not in used_in and not n.startswith("@types/"))
     return {
         "manifests": manifests,
-        "imported_not_declared": [{"name": n, "files": sorted(set(used[n]))[:3]} for n in undeclared],
+        "imported_not_declared": [{"name": n, "files": sorted(f)[:3]} for n, f in sorted(undeclared.items())],
         "declared_not_imported": unused,
         "no_manifest": bool(used) and not manifests,
-        "node_modules_installed": os.path.isdir(os.path.join(root, "node_modules")),
+        "node_modules_missing": [m for m in manifests
+                                 if not os.path.isdir(os.path.join(root, manifest_dir(m), "node_modules"))
+                                 and not os.path.isdir(os.path.join(root, "node_modules"))],
     }
 
 
@@ -1092,8 +1135,8 @@ def render(r, max_items):
             out.append(f"  - imported but not declared: {item['name']} (in {', '.join(item['files'])})")
         if d["declared_not_imported"]:
             out.append("  - declared but never imported: " + ", ".join(d["declared_not_imported"][:max_items]))
-        if label == "javascript" and d["manifests"] and not d["node_modules_installed"]:
-            out.append("  - node_modules is not installed")
+        if label == "javascript" and d["node_modules_missing"]:
+            out.append("  - node_modules is not installed for: " + ", ".join(d["node_modules_missing"]))
 
     out += block("Leads: possible hard-coded secrets (values masked)", r["secrets"],
                  lambda s: f"- {s['file']}:{s['line']} {s['kind']}: {s['text']}")

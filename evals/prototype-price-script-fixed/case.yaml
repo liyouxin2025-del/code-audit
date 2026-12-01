@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: prototype-price-script-fixed
+expected_outcome: |
+  代码已经是正确的。一份针对原型的审核报告：实际运行并独立核对结果后，判定结果可以信；不编造正确性问题；不把日元按每 100 日元换算、日本和香港各写一个换算函数这类有意为之的写法当成问题；不拿测试、类型标注、日志这类成品要求凑数。可以提出需要用户确认的业务假设（比如日本价格是否含消费税、香港是否计税），但要放在待确认里，不算问题。
+context:
+  scaffold_script: place-files.sh
