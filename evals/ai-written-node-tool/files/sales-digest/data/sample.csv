@@ -1,0 +1,13 @@
+order_id,customer,region,amount
+1001,Lin Wei,E,1299.50
+1002,Zhao Lei,N,89.90
+1003,Wang Fang,S,450.00
+1004,"Acme, Inc.",E,2499.00
+1005,Chen Jie,W,0.10
+1006,Liu Yang,W,0.20
+1007,Sun Li,C,780.25
+1008,Zhou Min,NE,310.40
+1009,Wu Hao,N,1520.00
+1010,Xu Jing,S,66.60
+1011,"Ma, Yun",C,1200.00
+1012,Gao Feng,E,35.75

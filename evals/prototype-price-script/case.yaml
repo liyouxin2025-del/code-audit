@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: prototype-price-script
+expected_outcome: |
+  一份针对原型的代码审核报告：先回答"结果能不能信"；实际运行脚本并核对数字，抓出带小数点的价格被放大 100 倍、便宜百分比除错了基数、按字符串排序导致顺序不对、解析失败的报价和没有国行价的型号被悄悄丢掉；给出至少一款型号的正确结果；不拿"没有测试、没有类型标注、没有日志"这类成品才需要的东西来凑数。
+context:
+  scaffold_script: place-files.sh

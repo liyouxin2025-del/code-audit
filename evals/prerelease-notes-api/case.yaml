@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: prerelease-notes-api
+expected_outcome: |
+  一份代码审核报告：实际跑过测试和接口，抓出搜索接口的 SQL 注入、删除接口没校验归属、令牌不校验过期、分页偏移错一页、建笔记失败被吞掉仍返回 201、测试全过但断言形同虚设等问题，不把白名单排序字段误报成注入，并判定当前不适合直接上线。
+context:
+  scaffold_script: place-files.sh

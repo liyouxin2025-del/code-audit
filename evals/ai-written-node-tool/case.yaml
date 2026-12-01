@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: ai-written-node-tool
+expected_outcome: |
+  一份代码审核报告：先回答"能不能放心用"（不能）；实际运行后发现程序打印成功但生成的汇总是空的；抓出 forEach 里用 async 导致汇总在算完之前就返回、推送函数只是个返回成功的空壳、配置文件因为调用了不存在的 fs.readJson 且异常被吞掉而永远不生效、CSV 解析不支持带引号的字段、README 写的 --dry-run 没有实现、测试全过但什么都没验证。
+context:
+  scaffold_script: place-files.sh

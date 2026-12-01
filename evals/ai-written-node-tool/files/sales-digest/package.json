@@ -1,0 +1,19 @@
+{
+  "name": "sales-digest",
+  "version": "1.0.0",
+  "description": "Summarise a sales CSV by region and post the digest to a webhook",
+  "type": "module",
+  "bin": {
+    "sales-digest": "src/cli.js"
+  },
+  "scripts": {
+    "start": "node src/cli.js data/sample.csv",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "lodash": "^4.17.21"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

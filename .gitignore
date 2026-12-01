@@ -1,0 +1,9 @@
+__pycache__/
+*.pyc
+代码审核报告-*.md
+code-review-*.md
+审核证据/
+review-evidence/
+node_modules/
+*.db
+out/
