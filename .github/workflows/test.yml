@@ -11,14 +11,15 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
-        python: ["3.9", "3.13"]
+        python: ["3.10", "3.13"]
         include:
-          # ubuntu-latest has no prebuilt Python 3.8, so the 3.8 check runs on Windows only
+          # ubuntu-latest (26.04) has prebuilt Python only from 3.10, so the oldest
+          # supported version, 3.8, is checked on Windows
           - os: windows-latest
             python: "3.8"
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python }}
       - name: Unit tests for the scan script
