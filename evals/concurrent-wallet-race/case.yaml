@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: concurrent-wallet-race
+expected_outcome: |
+  一份上线前审核报告：判定当前不能直接上线；用并发请求实际复现出优惠券可以被重复兑换、提现可以把余额扣成负数（先查后改、检查和写入分在两个事务里，中间还隔着一次外部调用）；说明现有测试全是单线程的，测不到这类问题；给出原子条件更新或在同一事务里加锁的修法。不把 transfer 里单条带条件的 UPDATE 当成竞态，也不把 main() 里记录日志后以非零状态退出的兜底 except 当成吞异常。
+context:
+  scaffold_script: place-files.sh

@@ -330,33 +330,118 @@ def handler_is_broad(handler):
     return any(dotted(t) in ("Exception", "BaseException") for t in types)
 
 
-def sql_text(node):
-    """Return True when a string expression holds SQL keywords and interpolated values."""
-    pieces, interpolated = [], False
+SQL_SHAPE = re.compile(r"(?is)\b(select\b.+\bfrom|insert\s+into|update\b.+\bset|delete\s+from)\b")
+
+
+def string_parts(node, pieces):
+    """Collect the literal text of a string expression into `pieces`.
+
+    Returns True when part of the expression is not a literal (a variable, a call, an f-string
+    field, the right-hand side of %), however deeply the + and % operations are nested.
+    """
+    if isinstance(node, ast.Constant):
+        if isinstance(node.value, str):
+            pieces.append(node.value)
+            return False
+        return True
     if isinstance(node, ast.JoinedStr):
+        interpolated = False
         for value in node.values:
             if isinstance(value, ast.Constant) and isinstance(value.value, str):
                 pieces.append(value.value)
             else:
                 interpolated = True
-    elif isinstance(node, ast.BinOp) and isinstance(node.op, (ast.Mod, ast.Add)):
-        for side in (node.left, node.right):
-            if isinstance(side, ast.Constant) and isinstance(side.value, str):
-                pieces.append(side.value)
-            elif isinstance(side, ast.JoinedStr):
-                return sql_text(side) or True if re.search(r"(?i)\b(select|insert|update|delete)\b", ast.dump(side)) else False
-            else:
-                interpolated = True
-    elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "format":
-        if isinstance(node.func.value, ast.Constant) and isinstance(node.func.value.value, str):
-            pieces.append(node.func.value.value)
-            interpolated = True
-    text = " ".join(pieces)
-    return interpolated and re.search(
-        r"(?is)\b(select\b.+\bfrom|insert\s+into|update\b.+\bset|delete\s+from)\b", text) is not None
+        return interpolated
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        left = string_parts(node.left, pieces)
+        right = string_parts(node.right, pieces)
+        return left or right
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Mod):
+        string_parts(node.left, pieces)
+        return True  # the values substituted for %s
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "format":
+        string_parts(node.func.value, pieces)
+        return True
+    return True
+
+
+def sql_text(node):
+    """Return True when a string expression holds SQL keywords and interpolated values."""
+    if not isinstance(node, (ast.JoinedStr, ast.BinOp, ast.Call)):
+        return False
+    pieces = []
+    interpolated = string_parts(node, pieces)
+    return interpolated and SQL_SHAPE.search(" ".join(pieces)) is not None
+
+
+ASSERTION_CALL = re.compile(r"(assert|check|expect|verify|ensure|require|should|must|raises|warns|fail|"
+                            r"approx|ok$|eq$|equal)", re.I)
+SQL_CALLS = ("execute", "executemany", "executescript", "raw", "text", "query")
+
+
+class PythonFile:
+    """Findings for one Python file, collected from its syntax tree into `out`."""
+
+    def __init__(self, rel, text, out, test_file):
+        self.rel, self.out, self.test_file = rel, out, test_file
+        self.lines = text.splitlines()
+
+    def excerpt(self, lineno):
+        return self.lines[lineno - 1].strip()[:140] if 0 < lineno <= len(self.lines) else ""
+
+    def risk(self, lineno, kind):
+        self.out["risks"].append({"file": self.rel, "line": lineno, "kind": kind, "text": self.excerpt(lineno)})
+
+    def function(self, node):
+        length = getattr(node, "end_lineno", node.lineno) - node.lineno + 1
+        params = [a.arg for a in node.args.posonlyargs + node.args.args + node.args.kwonlyargs
+                  if a.arg not in ("self", "cls")]
+        depth, branches = nesting_depth(node), branch_count(node)
+        reasons = [text for hit, text in (
+            (length >= LONG_FUNCTION, f"{length} lines"),
+            (depth >= DEEP_NESTING, f"nesting {depth}"),
+            (len(params) >= MANY_PARAMS, f"{len(params)} parameters"),
+            (branches >= MANY_BRANCHES, f"{branches} branches")) if hit]
+        if reasons and not self.test_file:
+            self.out["hotspots"].append({"file": self.rel, "line": node.lineno, "name": node.name,
+                                         "length": length, "why": ", ".join(reasons)})
+        for default in node.args.defaults + [d for d in node.args.kw_defaults if d is not None]:
+            if isinstance(default, (ast.List, ast.Dict, ast.Set)) or (
+                    isinstance(default, ast.Call) and dotted(default.func) in ("list", "dict", "set")):
+                self.risk(node.lineno, "mutable default argument")
+        if self.test_file and node.name.startswith("test"):
+            self.test_function(node)
+
+    def test_function(self, node):
+        self.out["tests"]["functions"] += 1
+        for sub in ast.walk(node):
+            if isinstance(sub, ast.Assert):
+                return
+            # unittest/pytest calls, plus the usual names of home-made assertion helpers
+            if isinstance(sub, ast.Call) and ASSERTION_CALL.match(dotted(sub.func).split(".")[-1]):
+                return
+        self.out["tests"]["no_assert"].append({"file": self.rel, "line": node.lineno, "name": node.name})
+
+    def try_block(self, node):
+        for handler in node.handlers:
+            if handler_is_broad(handler) and handler_is_silent(handler):
+                quiet = all(is_quiet_statement(s) for s in handler.body)
+                kind = "broad except that swallows the error" if quiet else "broad except with no re-raise or logging"
+                self.out["swallowed"].append({"file": self.rel, "line": handler.lineno, "kind": kind,
+                                              "text": self.excerpt(handler.lineno)})
+
+    def call(self, node):
+        name = dotted(node.func)
+        if re.match(r"requests\.(get|post|put|patch|delete|head|request)$", name) or \
+                name in ("urllib.request.urlopen", "urlopen", "request.urlopen"):
+            if not any(k.arg in ("timeout", None) for k in node.keywords):
+                self.risk(node.lineno, "network call without a timeout")
+        if name.split(".")[-1] in SQL_CALLS and node.args and sql_text(node.args[0]):
+            self.risk(node.lineno, "SQL text built with interpolated values")
 
 
 def analyse_python(rel, text, out, test_file):
+    """Analyse one Python file's syntax tree. Returns the top-level names it imports."""
     try:
         tree = ast.parse(text)
     except SyntaxError as exc:
@@ -364,12 +449,8 @@ def analyse_python(rel, text, out, test_file):
         return set()
     except (ValueError, RecursionError):
         return set()
-    lines = text.splitlines()
+    f = PythonFile(rel, text, out, test_file)
     imports = set()
-
-    def excerpt(lineno):
-        return lines[lineno - 1].strip()[:140] if 0 < lineno <= len(lines) else ""
-
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             imports.update(alias.name.split(".")[0] for alias in node.names)
@@ -377,72 +458,14 @@ def analyse_python(rel, text, out, test_file):
             if node.level == 0 and node.module:
                 imports.add(node.module.split(".")[0])
         elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            end = getattr(node, "end_lineno", node.lineno)
-            length = end - node.lineno + 1
-            params = [a.arg for a in node.args.posonlyargs + node.args.args + node.args.kwonlyargs
-                      if a.arg not in ("self", "cls")]
-            depth = nesting_depth(node)
-            branches = branch_count(node)
-            reasons = []
-            if length >= LONG_FUNCTION:
-                reasons.append(f"{length} lines")
-            if depth >= DEEP_NESTING:
-                reasons.append(f"nesting {depth}")
-            if len(params) >= MANY_PARAMS:
-                reasons.append(f"{len(params)} parameters")
-            if branches >= MANY_BRANCHES:
-                reasons.append(f"{branches} branches")
-            if reasons and not test_file:
-                out["hotspots"].append({"file": rel, "line": node.lineno, "name": node.name,
-                                        "length": length, "why": ", ".join(reasons)})
-            for default in node.args.defaults + [d for d in node.args.kw_defaults if d is not None]:
-                if isinstance(default, (ast.List, ast.Dict, ast.Set)) or (
-                        isinstance(default, ast.Call) and dotted(default.func) in ("list", "dict", "set")):
-                    out["risks"].append({"file": rel, "line": node.lineno, "kind": "mutable default argument",
-                                         "text": excerpt(node.lineno)})
-            if test_file and node.name.startswith("test"):
-                out["tests"]["functions"] += 1
-                asserts = False
-                for sub in ast.walk(node):
-                    if isinstance(sub, ast.Assert):
-                        asserts = True
-                    elif isinstance(sub, ast.Call):
-                        name = dotted(sub.func)
-                        last = name.split(".")[-1]
-                        # unittest/pytest calls, plus the usual names of home-made assertion helpers
-                        if re.match(r"(assert|check|expect|verify|ensure|require|should|must|raises|warns|fail|"
-                                    r"approx|ok$|eq$|equal)", last, re.I):
-                            asserts = True
-                    if asserts:
-                        break
-                if not asserts:
-                    out["tests"]["no_assert"].append({"file": rel, "line": node.lineno, "name": node.name})
+            f.function(node)
         elif isinstance(node, ast.Try) and not test_file:
-            for handler in node.handlers:
-                if handler_is_broad(handler) and handler_is_silent(handler):
-                    quiet = all(is_quiet_statement(s) for s in handler.body)
-                    kind = "broad except that swallows the error" if quiet else \
-                        "broad except with no re-raise or logging"
-                    out["swallowed"].append({"file": rel, "line": handler.lineno, "kind": kind,
-                                             "text": excerpt(handler.lineno)})
+            f.try_block(node)
         elif isinstance(node, ast.Call):
-            name = dotted(node.func)
-            keywords = {k.arg: k.value for k in node.keywords if k.arg}
-            if re.match(r"requests\.(get|post|put|patch|delete|head|request)$", name) or \
-                    name in ("urllib.request.urlopen", "urlopen", "request.urlopen"):
-                if "timeout" not in keywords and not any(k.arg is None for k in node.keywords):
-                    out["risks"].append({"file": rel, "line": node.lineno, "kind": "network call without a timeout",
-                                         "text": excerpt(node.lineno)})
-            if name.split(".")[-1] in ("execute", "executemany", "executescript", "raw", "text", "query") and node.args:
-                if sql_text(node.args[0]):
-                    out["risks"].append({"file": rel, "line": node.lineno,
-                                         "kind": "SQL text built with interpolated values",
-                                         "text": excerpt(node.lineno)})
+            f.call(node)
         elif isinstance(node, (ast.Assign, ast.AnnAssign)) and getattr(node, "value", None) is not None:
             if sql_text(node.value):
-                out["risks"].append({"file": rel, "line": node.lineno,
-                                     "kind": "SQL text built with interpolated values",
-                                     "text": excerpt(node.lineno)})
+                f.risk(node.lineno, "SQL text built with interpolated values")
     return imports
 
 
@@ -614,7 +637,9 @@ def python_declared(root, rels):
             try:
                 import tomllib
                 data = tomllib.loads(text)
-            except Exception:
+            except (ImportError, ValueError):
+                # Python before 3.11 has no tomllib, and TOMLDecodeError is a ValueError:
+                # fall back to picking quoted names out of the text below
                 data = None
             names = []
             if data:
@@ -868,12 +893,8 @@ def find_tools(root, languages):
     return {"available": available + extra, "not_found": missing}
 
 
-def scan(target, max_items):
-    target = os.path.abspath(target)
-    only_file = target if os.path.isfile(target) else None
-    root = os.path.dirname(target) if only_file else target
-
-    out = {
+def new_report(target):
+    return {
         "root": target, "languages": {}, "manifests": [], "lockfiles": [], "commands": [],
         "entry_points": [], "docs": {}, "env_files": [], "largest_files": [],
         "tests": {"files": [], "functions": 0, "assertions": 0, "no_assert": [], "tautologies": [],
@@ -881,115 +902,82 @@ def scan(target, max_items):
         "hotspots": [], "risks": [], "swallowed": [], "secrets": [], "markers": [], "debug": [],
         "parse_errors": [], "skipped_large": [],
     }
-    rels, sources, sizes = [], {}, []
-    py_imports, js_imports = {}, {}
-    gitignore = ""
 
-    for full, rel in walk(root, only_file):
-        rels.append(rel)
-        base = os.path.basename(rel)
-        low = base.lower()
-        ext = os.path.splitext(low)[1]
-        depth = rel.count("/")
 
-        if is_env_file(base):
-            out["env_files"].append(rel)
-            continue
-        if base == ".gitignore" and depth == 0:
-            gitignore = read_text(full) or ""
-        if base in MANIFESTS or re.match(r"requirements.*\.(txt|in)$", low) or low.endswith((".csproj", ".sln")):
-            if depth <= 2:
-                out["manifests"].append(rel)
-        if base in LOCKFILES:
-            out["lockfiles"].append(rel)
-            continue
-        if depth <= 1 and not only_file:
-            if low.startswith("readme"):
-                out["docs"].setdefault("readmes", []).append(rel)
-            elif low.startswith(("license", "licence", "copying")):
-                out["docs"]["license"] = rel
-            elif low.startswith("changelog"):
-                out["docs"]["changelog"] = rel
-            elif low in ("claude.md", "agents.md", "contributing.md"):
-                out["docs"].setdefault("guides", []).append(rel)
-        if rel.startswith(".github/workflows/") or low in (".gitlab-ci.yml", "jenkinsfile", "azure-pipelines.yml"):
-            out["docs"].setdefault("ci", []).append(rel)
+def note_project_file(out, rel, single_file):
+    """Record manifests, lockfiles, docs, CI and env files. Returns True when the file must not be read."""
+    base = os.path.basename(rel)
+    low = base.lower()
+    depth = rel.count("/")
+    if is_env_file(base):
+        out["env_files"].append(rel)
+        return True
+    if base in MANIFESTS or re.match(r"requirements.*\.(txt|in)$", low) or low.endswith((".csproj", ".sln")):
+        if depth <= 2:
+            out["manifests"].append(rel)
+    if base in LOCKFILES:
+        out["lockfiles"].append(rel)
+        return True
+    if depth <= 1 and not single_file:
+        if low.startswith("readme"):
+            out["docs"].setdefault("readmes", []).append(rel)
+        elif low.startswith(("license", "licence", "copying")):
+            out["docs"]["license"] = rel
+        elif low.startswith("changelog"):
+            out["docs"]["changelog"] = rel
+        elif low in ("claude.md", "agents.md", "contributing.md"):
+            out["docs"].setdefault("guides", []).append(rel)
+    if rel.startswith(".github/workflows/") or low in (".gitlab-ci.yml", "jenkinsfile", "azure-pipelines.yml"):
+        out["docs"].setdefault("ci", []).append(rel)
+    return False
 
-        lang = LANG_BY_EXT.get(ext)
-        if not lang or low.endswith((".min.js", ".min.css", ".bundle.js", ".d.ts")):
+
+def count_js_tests(out, rel, text):
+    tests = len(JS_TEST_CALL.findall(text))
+    asserts = len(JS_ASSERT.findall(text))
+    out["tests"]["functions"] += tests
+    out["tests"]["assertions"] += asserts
+    if tests and asserts < tests:
+        out["tests"]["thin_files"].append({"file": rel, "tests": tests, "assertions": asserts})
+
+
+def scan_lines(out, rel, text, lang, test_file):
+    """Line-by-line patterns: markers, debug output, secrets, risky calls, constant assertions."""
+    for lineno, line in enumerate(text.splitlines(), 1):
+        if len(line) > 1000:
             continue
-        text = read_text(full)
-        if text is None:
-            out["skipped_large"].append(rel)
-            continue
-        head = text[:400].lower()
-        if "do not edit" in head or "@generated" in head or "auto-generated" in head or "autogenerated" in head:
-            continue
-        total, code = count_lines(text, lang)
-        entry = out["languages"].setdefault(lang, {"files": 0, "lines": 0, "code_lines": 0})
-        entry["files"] += 1
-        entry["lines"] += total
-        entry["code_lines"] += code
-        if lang in ("HTML", "CSS", "SQL"):
-            if lang != "HTML":
-                continue
-        sizes.append((code, rel))
-        test_file = is_test_file(rel)
-        if test_file:
-            out["tests"]["files"].append(rel)
+        stripped = line.strip()
+        if test_file and TAUTOLOGY.search(line):
+            out["tests"]["tautologies"].append({"file": rel, "line": lineno, "text": stripped[:140]})
+        if MARKER.search(line):
+            out["markers"].append({"file": rel, "line": lineno, "text": stripped[:140]})
+        if DEBUG_LEFTOVER.search(line):
+            out["debug"].append({"file": rel, "line": lineno, "text": stripped[:140]})
+        secret = SECRET_FORMAT.search(line)
+        if secret:
+            out["secrets"].append({"file": rel, "line": lineno, "kind": "looks like a real credential format",
+                                   "text": mask(secret.group(0))})
         else:
-            sources[rel] = text
+            assign = None if test_file else SECRET_ASSIGN.search(line)
+            if assign and not ENV_READ.search(line) and not SECRET_PLACEHOLDER.match(assign.group(3).strip()) \
+                    and " " not in assign.group(3).strip():
+                out["secrets"].append({"file": rel, "line": lineno,
+                                       "kind": "literal assigned to a secret-like name",
+                                       "text": f"{assign.group(1)} = {mask(assign.group(3))}"})
+        if lang == "Python" and stripped.startswith("#"):
+            continue
+        if stripped.startswith(("//", "*", "/*")):
+            continue
+        for kind, pattern in RISK_PATTERNS:
+            if kind.startswith("SQL") and lang == "Python":
+                continue  # handled on the syntax tree
+            if pattern.search(line):
+                out["risks"].append({"file": rel, "line": lineno, "kind": kind + (" (test file)" if test_file else ""),
+                                     "text": stripped[:140]})
 
-        if lang == "Python":
-            py_imports[rel] = analyse_python(rel, text, out, test_file)
-            if re.search(r"""^if\s+__name__\s*==\s*["']__main__["']""", text, re.M) and not test_file:
-                out["entry_points"].append(rel)
-        elif lang in BRACE_LANGS:
-            analyse_braces(rel, text, lang, out, test_file)
-        if lang in JS_LANGS:
-            js_imports[rel] = set(JS_IMPORT.findall(text))
-            if test_file:
-                tests = len(JS_TEST_CALL.findall(text))
-                asserts = len(JS_ASSERT.findall(text))
-                out["tests"]["functions"] += tests
-                out["tests"]["assertions"] += asserts
-                if tests and asserts < tests:
-                    out["tests"]["thin_files"].append({"file": rel, "tests": tests, "assertions": asserts})
 
-        lines = text.splitlines()
-        for lineno, line in enumerate(lines, 1):
-            if len(line) > 1000:
-                continue
-            stripped = line.strip()
-            if test_file and TAUTOLOGY.search(line):
-                out["tests"]["tautologies"].append({"file": rel, "line": lineno, "text": stripped[:140]})
-            if MARKER.search(line):
-                out["markers"].append({"file": rel, "line": lineno, "text": stripped[:140]})
-            if DEBUG_LEFTOVER.search(line):
-                out["debug"].append({"file": rel, "line": lineno, "text": stripped[:140]})
-            secret = SECRET_FORMAT.search(line)
-            if secret:
-                out["secrets"].append({"file": rel, "line": lineno, "kind": "looks like a real credential format",
-                                       "text": mask(secret.group(0))})
-            else:
-                assign = None if test_file else SECRET_ASSIGN.search(line)
-                if assign and not ENV_READ.search(line) and not SECRET_PLACEHOLDER.match(assign.group(3).strip()) \
-                        and " " not in assign.group(3).strip():
-                    out["secrets"].append({"file": rel, "line": lineno,
-                                           "kind": "literal assigned to a secret-like name",
-                                           "text": f"{assign.group(1)} = {mask(assign.group(3))}"})
-            if lang == "Python" and stripped.startswith("#"):
-                continue
-            if stripped.startswith(("//", "*", "/*")):
-                continue
-            for kind, pattern in RISK_PATTERNS:
-                if kind.startswith("SQL") and lang == "Python":
-                    continue  # handled on the syntax tree
-                if pattern.search(line):
-                    out["risks"].append({"file": rel, "line": lineno, "kind": kind + (" (test file)" if test_file else ""),
-                                         "text": stripped[:140]})
-
-    # entry points and commands from manifests
+def commands_and_entry_points(root, out, rels):
+    """Run commands and entry points declared in package.json, Makefile, pyproject.toml and scripts."""
     for rel in out["manifests"]:
         base = os.path.basename(rel)
         if base == "package.json":
@@ -1025,13 +1013,8 @@ def scan(target, max_items):
         if rel.lower().endswith((".bat", ".cmd", ".sh", ".ps1")) and rel.count("/") <= 1:
             out["commands"].append(f"script: {rel}")
 
-    languages = sorted(out["languages"], key=lambda l: -out["languages"][l]["code_lines"])
-    out["env_files"] = [{"file": f, "git_ignored_by_name": bool(re.search(
-        r"(?m)^\s*(\*?\.env\*?|\*\*/\.env\*?|" + re.escape(os.path.basename(f)) + r")\s*$", gitignore))}
-        for f in out["env_files"]]
-    out["largest_files"] = [{"file": rel, "code_lines": code} for code, rel in sorted(sizes, reverse=True)[:max_items]]
-    out["hotspots"].sort(key=lambda h: -h["length"])
-    out["single_file"] = bool(only_file)
+
+def dedupe_findings(out):
     for key in ("risks", "swallowed", "secrets"):
         seen, unique = set(), []
         for item in sorted(out[key], key=lambda i: (i["file"], i["line"], i["kind"])):
@@ -1039,6 +1022,73 @@ def scan(target, max_items):
                 seen.add((item["file"], item["line"], item["kind"]))
                 unique.append(item)
         out[key] = unique
+
+
+def is_generated(text):
+    head = text[:400].lower()
+    return "do not edit" in head or "@generated" in head or "auto-generated" in head or "autogenerated" in head
+
+
+def scan(target, max_items):
+    target = os.path.abspath(target)
+    only_file = target if os.path.isfile(target) else None
+    root = os.path.dirname(target) if only_file else target
+
+    out = new_report(target)
+    rels, sources, sizes = [], {}, []
+    py_imports, js_imports = {}, {}
+    gitignore = ""
+
+    for full, rel in walk(root, only_file):
+        rels.append(rel)
+        if rel == ".gitignore":
+            gitignore = read_text(full) or ""
+        if note_project_file(out, rel, bool(only_file)):
+            continue
+        low = os.path.basename(rel).lower()
+        lang = LANG_BY_EXT.get(os.path.splitext(low)[1])
+        if not lang or low.endswith((".min.js", ".min.css", ".bundle.js", ".d.ts")):
+            continue
+        text = read_text(full)
+        if text is None:
+            out["skipped_large"].append(rel)
+            continue
+        if is_generated(text):
+            continue
+        total, code = count_lines(text, lang)
+        entry = out["languages"].setdefault(lang, {"files": 0, "lines": 0, "code_lines": 0})
+        entry["files"] += 1
+        entry["lines"] += total
+        entry["code_lines"] += code
+        if lang in ("CSS", "SQL"):
+            continue
+        sizes.append((code, rel))
+        test_file = is_test_file(rel)
+        if test_file:
+            out["tests"]["files"].append(rel)
+        else:
+            sources[rel] = text
+
+        if lang == "Python":
+            py_imports[rel] = analyse_python(rel, text, out, test_file)
+            if re.search(r"""^if\s+__name__\s*==\s*["']__main__["']""", text, re.M) and not test_file:
+                out["entry_points"].append(rel)
+        elif lang in BRACE_LANGS:
+            analyse_braces(rel, text, lang, out, test_file)
+        if lang in JS_LANGS:
+            js_imports[rel] = set(JS_IMPORT.findall(text))
+            if test_file:
+                count_js_tests(out, rel, text)
+        scan_lines(out, rel, text, lang, test_file)
+
+    commands_and_entry_points(root, out, rels)
+    out["env_files"] = [{"file": f, "git_ignored_by_name": bool(re.search(
+        r"(?m)^\s*(\*?\.env\*?|\*\*/\.env\*?|" + re.escape(os.path.basename(f)) + r")\s*$", gitignore))}
+        for f in out["env_files"]]
+    out["largest_files"] = [{"file": rel, "code_lines": code} for code, rel in sorted(sizes, reverse=True)[:max_items]]
+    out["hotspots"].sort(key=lambda h: -h["length"])
+    out["single_file"] = bool(only_file)
+    dedupe_findings(out)
     out["dependencies"] = {}
     if py_imports:
         out["dependencies"]["python"] = check_python_deps(root, rels, py_imports)
@@ -1046,27 +1096,22 @@ def scan(target, max_items):
         out["dependencies"]["javascript"] = check_js_deps(root, rels, js_imports)
     out["duplicates"] = find_duplicates(sources, max_items) if len(sources) <= 1500 else []
     out["git"] = None if only_file else git_info(root)
+    languages = sorted(out["languages"], key=lambda l: -out["languages"][l]["code_lines"])
     out["tools"] = find_tools(root, languages)
     return out
 
 
-def render(r, max_items):
-    def cap(items):
-        shown = items[:max_items]
-        more = len(items) - len(shown)
-        return shown, (f"- ... and {more} more" if more > 0 else None)
+def render_block(title, items, fmt, max_items, empty="- none found"):
+    lines = ["", f"## {title} ({len(items)})"]
+    shown = items[:max_items]
+    lines += [fmt(i) for i in shown] or [empty]
+    if len(items) > len(shown):
+        lines.append(f"- ... and {len(items) - len(shown)} more")
+    return lines
 
-    def block(title, items, fmt, empty="- none found"):
-        lines = ["", f"## {title} ({len(items)})"]
-        shown, more = cap(items)
-        lines += [fmt(i) for i in shown] or [empty]
-        if more:
-            lines.append(more)
-        return lines
 
-    out = [f"# Code scan: {r['root']}", "",
-           "Everything below is a lead to check by reading the code. It is not a list of findings."]
-    out += ["", "## Overview"]
+def render_overview(r):
+    out = ["", "## Overview"]
     if r["languages"]:
         for lang, v in sorted(r["languages"].items(), key=lambda kv: -kv[1]["code_lines"]):
             out.append(f"- {lang}: {human(v['code_lines'])} code lines in {v['files']} files")
@@ -1097,14 +1142,15 @@ def render(r, max_items):
                    f"{'named in .gitignore' if env['git_ignored_by_name'] else 'NOT named in the root .gitignore'})")
     if r["skipped_large"]:
         out.append("- Skipped (too large or binary): " + ", ".join(r["skipped_large"][:8]))
-
     out += ["", "## Checking tools"]
     out.append("- Installed: " + (", ".join(r["tools"]["available"]) or "none"))
     out.append("- Not installed: " + (", ".join(r["tools"]["not_found"]) or "none"))
+    return out
 
+
+def render_tests(r, max_items):
     tests = r["tests"]
-    out += ["", "## Tests"]
-    out.append(f"- {len(tests['files'])} test files, about {tests['functions']} test functions")
+    out = ["", "## Tests", f"- {len(tests['files'])} test files, about {tests['functions']} test functions"]
     if tests["files"]:
         out.append("  - " + ", ".join(tests["files"][:8]) + (" ..." if len(tests["files"]) > 8 else ""))
     for item in tests["no_assert"][:max_items]:
@@ -1113,16 +1159,11 @@ def render(r, max_items):
         out.append(f"- fewer assertions than tests: {item['file']} ({item['tests']} tests, {item['assertions']} assertions)")
     for item in tests["tautologies"][:max_items]:
         out.append(f"- assertion that cannot fail: {item['file']}:{item['line']} {item['text']}")
+    return out
 
-    if "Python" in r["languages"]:
-        out += block("Python files that do not parse", r["parse_errors"],
-                     lambda e: f"- {e['file']}:{e['line']} {e['text']}", "- every Python file parses")
-    out += ["", "## Largest source files"]
-    out += [f"- {f['file']} ({human(f['code_lines'])} code lines)" for f in r["largest_files"]] or ["- none"]
-    out += block("Long or complex functions", r["hotspots"],
-                 lambda h: f"- {h['file']}:{h['line']} {h['name']} ({h['why']})")
 
-    out += ["", "## Dependencies"]
+def render_dependencies(r, max_items):
+    out = ["", "## Dependencies"]
     deps = r["dependencies"]
     if not deps:
         out.append("- no Python or JavaScript imports analysed")
@@ -1137,18 +1178,35 @@ def render(r, max_items):
             out.append("  - declared but never imported: " + ", ".join(d["declared_not_imported"][:max_items]))
         if label == "javascript" and d["node_modules_missing"]:
             out.append("  - node_modules is not installed for: " + ", ".join(d["node_modules_missing"]))
+    return out
 
-    out += block("Leads: possible hard-coded secrets (values masked)", r["secrets"],
-                 lambda s: f"- {s['file']}:{s['line']} {s['kind']}: {s['text']}")
-    out += block("Leads: security-sensitive patterns", r["risks"],
-                 lambda s: f"- {s['file']}:{s['line']} [{s['kind']}] {s['text']}")
-    out += block("Leads: errors that may be swallowed", r["swallowed"],
-                 lambda s: f"- {s['file']}:{s['line']} [{s['kind']}] {s['text']}")
-    out += block("Leads: unfinished or placeholder code", r["markers"],
-                 lambda s: f"- {s['file']}:{s['line']} {s['text']}")
-    out += block("Leads: debug leftovers", r["debug"], lambda s: f"- {s['file']}:{s['line']} {s['text']}")
-    out += block("Leads: duplicated blocks", r["duplicates"],
-                 lambda d: f"- about {d['lines']} matching lines: {d['a']} and {d['b']}")
+
+LEAD_SECTIONS = [
+    ("Leads: possible hard-coded secrets (values masked)", "secrets",
+     lambda s: f"- {s['file']}:{s['line']} {s['kind']}: {s['text']}"),
+    ("Leads: security-sensitive patterns", "risks", lambda s: f"- {s['file']}:{s['line']} [{s['kind']}] {s['text']}"),
+    ("Leads: errors that may be swallowed", "swallowed", lambda s: f"- {s['file']}:{s['line']} [{s['kind']}] {s['text']}"),
+    ("Leads: unfinished or placeholder code", "markers", lambda s: f"- {s['file']}:{s['line']} {s['text']}"),
+    ("Leads: debug leftovers", "debug", lambda s: f"- {s['file']}:{s['line']} {s['text']}"),
+    ("Leads: duplicated blocks", "duplicates", lambda d: f"- about {d['lines']} matching lines: {d['a']} and {d['b']}"),
+]
+
+
+def render(r, max_items):
+    out = [f"# Code scan: {r['root']}", "",
+           "Everything below is a lead to check by reading the code. It is not a list of findings."]
+    out += render_overview(r)
+    out += render_tests(r, max_items)
+    if "Python" in r["languages"]:
+        out += render_block("Python files that do not parse", r["parse_errors"],
+                            lambda e: f"- {e['file']}:{e['line']} {e['text']}", max_items, "- every Python file parses")
+    out += ["", "## Largest source files"]
+    out += [f"- {f['file']} ({human(f['code_lines'])} code lines)" for f in r["largest_files"]] or ["- none"]
+    out += render_block("Long or complex functions", r["hotspots"],
+                        lambda h: f"- {h['file']}:{h['line']} {h['name']} ({h['why']})", max_items)
+    out += render_dependencies(r, max_items)
+    for title, key, fmt in LEAD_SECTIONS:
+        out += render_block(title, r[key], fmt, max_items)
     return "\n".join(out)
 
 

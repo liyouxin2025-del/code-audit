@@ -1,0 +1,25 @@
+name: test
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  scan-script:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python: ["3.8", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Unit tests for the scan script
+        run: python -m unittest discover -s tests -v
+      - name: Scan the bundled test projects
+        run: |
+          python scripts/code_scan.py evals/prerelease-notes-api/files/notes-api
+          python scripts/code_scan.py evals/ai-written-node-tool/files/sales-digest --json

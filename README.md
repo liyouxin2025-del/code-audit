@@ -20,8 +20,9 @@ It covers quality only. Licensing, regulatory compliance and penetration testing
 - Adjusts the bar to the stage. A review of a prototype or personal script answers "does the approach work and can the results be trusted?"; a review of relied-on code answers "can this ship?"
 - Requires any conclusion with a number in it to come from a measurement or a calculation.
 - Does not change the code it reviews.
+- Has a quick-check mode for a first impression: it runs the main path and the tests, checks the most important result, reads the riskiest code and verifies only the serious findings. Ask for a quick look to get it.
 
-It works on a project folder, a single script, a module, or the changes since a commit. The bundled scan script understands Python and JavaScript/TypeScript best and gives a basic overview of other languages.
+It works on a project folder, a single script, a module, or the changes since a commit. The bundled scan script understands Python and JavaScript/TypeScript best: syntax-tree checks for Python, dependency checks for both. For other languages it gives sizes, long functions, empty catch blocks and pattern-based leads, and the review relies on the language's own tools (`go vet`, `cargo clippy` and so on) where they are installed.
 
 ## How it differs from a pull-request reviewer
 
@@ -45,6 +46,8 @@ git clone https://github.com/liyouxin2025-del/code-audit.git .claude/skills/code
 
 After installing, start a new session and ask Claude to review a project, or type `/code-audit`.
 
+**Other agents**: the skill is plain Markdown plus a standard-library Python script, in the common `SKILL.md` layout. Agents that load skills in this layout can use it from their own skills folder; agents that do not can be pointed at `SKILL.md` as instructions.
+
 ## Layout
 
 | Path | Contents |
@@ -56,7 +59,7 @@ After installing, start a new session and ask Claude to review a project, or typ
 | `references/project-types.md` | What to focus on for each kind of project |
 | `assets/report-template.md` | Report template |
 | `scripts/code_scan.py` | Project scan script (Python standard library only, read-only) |
-| `evals/` | Test projects with grading criteria: three with planted defects, and one corrected project that checks the review does not invent problems. Not needed to use the skill. |
+| `evals/` | Test projects with grading criteria: four with planted defects (one of them a pair of race conditions that only show under concurrent requests), and one corrected project that checks the review does not invent problems. Not needed to use the skill. |
 | `tests/` | Regression tests for the scan script (`python -m unittest discover -s tests`). Not needed to use the skill. |
 
 ## Design notes
@@ -74,4 +77,4 @@ The design follows a round of research into human code-review guidance, public A
 - Reviews of large codebases are sampled by risk, not exhaustive.
 - Security is reviewed at the depth of a code review. It is not a substitute for a dedicated security assessment.
 - Code that cannot be run in the reviewer's environment gets a static review, labelled as such.
-- Testing covered four small projects (three in Python, one in Node.js), one run per configuration, mostly on Claude Opus 5.5. With the skill the reviews passed 33/35 and 20/20 of the grading criteria; without it, 29/35 and 5/9. On a project with no defects, the review without the skill reported the business rules the README states as defects; the review with it put them under "needs confirmation". Large projects and other languages have not been verified.
+- Testing covered five small projects (four in Python, one in Node.js), one run per configuration, mostly on Claude Opus 5.5. Across them the reviews with the skill passed 52/54 of the grading criteria and those without it 43/54. Finding the planted bugs was close to even: the model finds most of them either way. The difference is in trust and form. Without the skill, reviews made more calculation mistakes, reported intended code and business rules stated in the README as defects, mixed open questions into the issue list, and put the fix order at the end. Reviews with the skill took longer and used more tokens. Quick mode was tried twice; it keeps the evidence rules and gives a shorter report, but how much it saves over a full review has not been measured. Large projects and compiled languages (Go, Rust, Java, C#) have not been tested.

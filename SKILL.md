@@ -25,10 +25,10 @@ Cover quality only. Licensing and regulatory compliance are out of scope, and th
 Run the scan first. It gives you the languages and size, how to run and test the project, which checking tools are installed, and leads worth a look:
 
 ```bash
-python <this skill's directory>/scripts/code_scan.py <project directory or file>
+python3 <this skill's directory>/scripts/code_scan.py <project directory or file>
 ```
 
-Everything it prints is a lead to check, never a finding to copy into the report.
+Use `python` instead where there is no `python3` command (usual on Windows). The script needs Python 3.8 or later and only the standard library. Everything it prints is a lead to check, never a finding to copy into the report.
 
 Then read the README, the docs, the manifests and the top of the entry points until you know four things:
 
@@ -46,7 +46,7 @@ Then read the section for the matching kind of project in `references/project-ty
 
 **Note the question the user actually asked.** "Can it ship", "are the results right", "can I trust what the AI wrote" and "what should I improve" are different questions. The first sentence of the verdict must answer the one the user asked.
 
-**Match the effort to the size of the code, and keep a coverage list.** A single script takes ten to fifteen minutes. Read a small project (a few thousand lines) completely. For a larger one, list the components, start with the ones that carry the most risk (where outside input enters, where data is written or deleted, where access is decided, where money is calculated, the largest and most tangled files), and record which files you read fully, skimmed, or did not open. "Nothing found" only means something for the code you actually covered.
+**Match the effort to the size of the code, and keep a coverage list.** If the user wants a quick look rather than a full review, follow "Quick check" below. A single script takes ten to fifteen minutes. Read a small project (a few thousand lines) completely. For a larger one, list the components, start with the ones that carry the most risk (where outside input enters, where data is written or deleted, where access is decided, where money is calculated, the largest and most tangled files), and record which files you read fully, skimmed, or did not open. "Nothing found" only means something for the code you actually covered.
 
 **If the user asks about a set of changes** (since a commit, on a branch), review the changed lines together with what they affect: read the callers and the tests of the changed code, and run the baseline as usual. Problems in code the change did not touch go in a separate short list, so the reader can tell what the change itself introduced.
 
@@ -112,6 +112,10 @@ This step is what makes the report trustworthy. Take the candidates one at a tim
 
 **Merge by root cause.** The same mistake in five places is one issue with five locations. A fallback that hides a failure, the weak test that lets it pass and the README line that claims it works are one issue, and usually an important one.
 
+**"Verified by running" needs its record.** For each issue with that label, the report quotes the command and the deciding output, or names the file in the evidence folder that holds them. If the record is not there, it is "code reading", however sure you are.
+
+**If you try out a suggested fix, try the one you recommend.** When the report says a fix was tested, the version tested and the version recommended must be the same. A fix tested in a simpler form than the one you describe is untested.
+
 **Take every `file:line` from the original file with a tool** (`grep -n`, or reading the file with line numbers) just before you write it down, not from memory and not from the scratch copy, whose lines may have moved. A wrong location makes a correct finding look careless, and the owner will look in the wrong place.
 
 **Facts about the world outside the code are claims too.** Tax rules, laws, prices, an API's current behaviour: unless you checked a source in this review, do not state them as fact. Put them under "Needs confirmation" as questions ("Is the Hong Kong purchase also taxed on entry? If it is, three of the six results change"), with the effect on the results that you did calculate.
@@ -168,6 +172,22 @@ Follow the structure in `assets/report-template.md`. The structure is fixed; do 
 Save it in the project directory as `code-review-YYYYMMDD.md` (or the equivalent name in the report's language, such as `代码审核报告-YYYYMMDD.md`). Put reproduction scripts and captured output that are too long to quote in a sibling `review-evidence/` folder. If the user named a location, use theirs. Do not change the project's own files; a review that edits the code it is judging leaves the reader unsure what was reviewed.
 
 Then give a short summary in the chat: answer the user's question first, then the verdict, the one or two worst issues, what to fix first, and the path of the report. Offer to fix the issues; do not start fixing unasked.
+
+## Quick check
+
+The full review above is the default. Do a quick check instead when the user asks for one ("quick look", "just skim it", "快速看一眼", "大概看看"), or when the code is large and the user wants a first impression rather than a full audit. A quick check is a smaller review, not a looser one: every rule about evidence, source labels and false alarms still applies.
+
+1. Run the scan and read the README and entry points until you know the purpose and the stage.
+2. Run the documented main path and the tests once, in a scratch copy.
+3. Make one known-answer check of the most important result.
+4. Read the riskiest code only: where outside input enters, where data is written or deleted, where access is decided, where the key result is computed.
+5. Reproduce only the candidates that would be critical, each with the shortest command or a few lines run inline. A major candidate can stand on a complete trace through the code, labelled "code reading". Leave the rest as a count, or under "Needs confirmation".
+
+Spend roughly a third of what a full review of the same code would take, and stop when the critical candidates are settled. Skip mutation testing of the tests, the full probe list, performance measurement, the scoring tables and the evidence folder; do not build a reproduction suite.
+
+The report fits on one screen: the info box (review method: "quick check"), the verdict, "Fix these first", "How far this review got", the issues and "Needs confirmation". Expand only critical issues, in three or four lines each; put every other issue in one table, one row each. Leave out the gate and score tables, the claims check, the strengths and "Checked and found fine". Say in the verdict what a full review would add, and offer one if the quick check found something serious.
+
+For a small project (a few hundred lines) a full review costs little more than a quick one. Say so, and suggest the full review instead.
 
 ## Re-review
 

@@ -60,6 +60,8 @@ Prefer the commands the project documents (README, `package.json` scripts, Makef
 | C# | `dotnet build` | `dotnet test` | analyzers run with the build |
 | Shell | `bash -n script.sh` | - | `shellcheck script.sh` |
 
+Where the table says `python`, use `python3` on systems that have no `python` command (common on macOS and Linux), or the interpreter in the project's virtual environment.
+
 Notes on tests:
 - Run Python tests with warnings visible (`python -W default -m pytest`). Deprecation warnings point at outdated API use, which is common in AI-written code.
 - Record totals: passed, failed, errored, skipped, and how long it took. A skipped test is not a passed test, and "no tests collected" is not a pass.
