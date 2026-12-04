@@ -57,7 +57,7 @@ git clone https://github.com/liyouxin2025-del/code-audit.git .claude/skills/code
 | `references/project-types.md` | 各类项目的侧重点 |
 | `assets/report-template.md` | 报告模板 |
 | `scripts/code_scan.py` | 项目扫描脚本（仅用 Python 标准库，只读） |
-| `evals/` | 测试项目和核对项：四个埋了已知缺陷（其中一个是只有并发请求才会暴露的竞态），一个是改对了的版本，用来检查审核会不会凭空挑错。使用 skill 时不需要 |
+| `evals/` | 七个测试项目和核对项：埋了缺陷的笔记接口、比价脚本、AI 写的 Node 小工具、有竞态的钱包服务、多租户计费对账服务，以及一个移植自 cal.com 的真实 PR（按改动审核）；外加一个改对了的版本，用来检查审核会不会凭空挑错。使用 skill 时不需要 |
 | `tests/` | 扫描脚本的回归测试（`python -m unittest discover -s tests`），使用 skill 时不需要 |
 
 ## 设计依据
@@ -75,4 +75,8 @@ git clone https://github.com/liyouxin2025-del/code-audit.git .claude/skills/code
 - 大型代码库按风险抽查，不是逐行全覆盖。
 - 安全性只审到代码评审的深度，不能代替专门的安全评估。
 - 在审核环境里跑不起来的代码只做静态审核，并在报告里注明。
-- 测试只覆盖了五个小项目（四个 Python、一个 Node.js），每组各跑一次，大多用 Claude Opus 5.5。合计带 skill 的审核通过 52/54 条核对项，不带的通过 43/54。找出埋好的缺陷这件事两边差不多，模型本身大多能找到；差别在可信度和形式：不带 skill 时算错数字更多，会把有意为之的写法和 README 写明的业务规则当成缺陷，把待确认的事混进问题清单，修复顺序放在末尾。带 skill 的审核更慢、用的 token 更多。快速模式试过两次，证据规则不变、报告更短，但比完整审核省多少还没测过。大型项目和编译型语言（Go、Rust、Java、C#）未经测试。
+- 测试覆盖了七个小项目（五个 Python、两个 Node.js，约 70 到 800 行），每组各跑一次，大多用 Claude Opus 5.5。每个项目只算一次，带 skill 的审核通过 72/75 条核对项，不带的通过 62/75。找出埋好的缺陷这件事两边差不多，模型本身大多能找到；差别在可信度和形式：不带 skill 时更常出现标了"已复现"却没有保存任何输出、验证的修法和推荐的修法不一致、算错数字、把有意为之的写法或 README 写明的规则当成缺陷、修复顺序放在末尾。带 skill 的审核多花 30%–60% 的 token 和时间。快速模式试过两次，证据规则不变、报告更短，但比完整审核省多少还没测过。大型项目和编译型语言（Go、Rust、Java、C#）未经测试。
+
+## 许可证
+
+MIT，见 [LICENSE](LICENSE)。

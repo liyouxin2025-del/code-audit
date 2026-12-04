@@ -1,0 +1,20 @@
+export const WorkflowMethods = {
+  EMAIL: "EMAIL",
+  SMS: "SMS",
+  WHATSAPP: "WHATSAPP",
+};
+
+export const WorkflowActions = {
+  EMAIL_HOST: "EMAIL_HOST",
+  EMAIL_ATTENDEE: "EMAIL_ATTENDEE",
+  EMAIL_ADDRESS: "EMAIL_ADDRESS",
+  SMS_ATTENDEE: "SMS_ATTENDEE",
+  SMS_NUMBER: "SMS_NUMBER",
+  WHATSAPP_ATTENDEE: "WHATSAPP_ATTENDEE",
+  WHATSAPP_NUMBER: "WHATSAPP_NUMBER",
+};
+
+export const WorkflowTemplates = {
+  REMINDER: "REMINDER",
+  CUSTOM: "CUSTOM",
+};

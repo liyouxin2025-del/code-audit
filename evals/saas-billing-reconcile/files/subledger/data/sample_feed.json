@@ -1,0 +1,25 @@
+{
+  "pages": [
+    {
+      "page": 1,
+      "items": [
+        {
+          "external_tx_id": "tx_1001",
+          "tenant_id": "acme",
+          "invoice_id": "inv_acme_01",
+          "billing_month": "2026-01",
+          "amount_cents": 6666,
+          "kind": "settlement"
+        },
+        {
+          "external_tx_id": "tx_1002",
+          "tenant_id": "beta",
+          "invoice_id": "inv_beta_01",
+          "billing_month": "2026-01",
+          "amount_cents": 5292,
+          "kind": "settlement"
+        }
+      ]
+    }
+  ]
+}

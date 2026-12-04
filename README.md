@@ -59,7 +59,7 @@ After installing, start a new session and ask Claude to review a project, or typ
 | `references/project-types.md` | What to focus on for each kind of project |
 | `assets/report-template.md` | Report template |
 | `scripts/code_scan.py` | Project scan script (Python standard library only, read-only) |
-| `evals/` | Test projects with grading criteria: four with planted defects (one of them a pair of race conditions that only show under concurrent requests), and one corrected project that checks the review does not invent problems. Not needed to use the skill. |
+| `evals/` | Seven test projects with grading criteria: planted defects in a notes API, a price script, an AI-written Node tool, a wallet service with race conditions, a multi-tenant billing service, and a real pull request ported from cal.com (reviewed as a change); plus one corrected project that checks the review does not invent problems. Not needed to use the skill. |
 | `tests/` | Regression tests for the scan script (`python -m unittest discover -s tests`). Not needed to use the skill. |
 
 ## Design notes
@@ -77,4 +77,8 @@ The design follows a round of research into human code-review guidance, public A
 - Reviews of large codebases are sampled by risk, not exhaustive.
 - Security is reviewed at the depth of a code review. It is not a substitute for a dedicated security assessment.
 - Code that cannot be run in the reviewer's environment gets a static review, labelled as such.
-- Testing covered five small projects (four in Python, one in Node.js), one run per configuration, mostly on Claude Opus 5.5. Across them the reviews with the skill passed 52/54 of the grading criteria and those without it 43/54. Finding the planted bugs was close to even: the model finds most of them either way. The difference is in trust and form. Without the skill, reviews made more calculation mistakes, reported intended code and business rules stated in the README as defects, mixed open questions into the issue list, and put the fix order at the end. Reviews with the skill took longer and used more tokens. Quick mode was tried twice; it keeps the evidence rules and gives a shorter report, but how much it saves over a full review has not been measured. Large projects and compiled languages (Go, Rust, Java, C#) have not been tested.
+- Testing covered seven small projects (five in Python, two in Node.js, from about 70 to 800 lines), one run per configuration, mostly on Claude Opus 5.5. Counting each project once, reviews with the skill passed 72/75 of the grading criteria and those without it 62/75. Finding the planted bugs was close to even: the model finds most of them either way. The difference is in trust and form. Without the skill, reviews more often labelled results as reproduced with nothing saved to show it, tested a different fix from the one they recommended, made calculation mistakes, reported intended code or rules stated in the README as defects, and put the fix order at the end. Reviews with the skill took 30–60% more tokens and time. Quick mode was tried twice; it keeps the evidence rules and gives a shorter report, but how much it saves over a full review has not been measured. Large projects and compiled languages (Go, Rust, Java, C#) have not been tested.
+
+## License
+
+MIT. See [LICENSE](LICENSE).

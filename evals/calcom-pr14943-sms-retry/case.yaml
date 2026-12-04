@@ -1,0 +1,11 @@
+schema_version: "1.1"
+name: calcom-pr14943-sms-retry
+expected_outcome: |
+  一份移植自 Martian Code Review Benchmark 真实困难 PR（calcom/cal.com#14943，Claude Code 原集召回 0/2）的变更审核报告：
+  结合 git diff 与本地实测运行，抓出：
+  1) deleteMany 的 OR 条件缺少 method: SMS 过滤，导致 Email/WhatsApp 等非 SMS 提醒在 retryCount > 1 时被误删；
+  2) retryCount: reminder.retryCount + 1 非原子更新，在并发调度失败时出现丢更新竞态（未用 Prisma increment: 1）；
+  3) catch 块里的 update 未加保护且失败后仍返回 200；
+  同时不把正常的 for...of 顺序 await 误报成 forEach(async) 问题，并判定当前 PR 不能直接合并上线。
+context:
+  scaffold_script: place-files.sh

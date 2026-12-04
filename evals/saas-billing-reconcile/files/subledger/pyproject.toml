@@ -1,0 +1,9 @@
+[project]
+name = "subledger"
+version = "0.4.2"
+description = "Multi-tenant SaaS subscription billing and ledger reconciliation"
+requires-python = ">=3.10"
+dependencies = []
+
+[project.scripts]
+subledger = "subledger.cli:main"

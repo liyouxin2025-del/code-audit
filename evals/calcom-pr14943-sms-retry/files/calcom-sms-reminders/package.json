@@ -1,0 +1,15 @@
+{
+  "name": "calcom-sms-reminders",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test test/*.test.js"
+  },
+  "imports": {
+    "#calcom/prisma": "./packages/prisma/index.js",
+    "#calcom/prisma/enums": "./packages/prisma/enums.js",
+    "#calcom/prisma/zod-utils": "./packages/prisma/zod-utils.js",
+    "#calcom/shims": "./packages/lib/shims.js"
+  }
+}
